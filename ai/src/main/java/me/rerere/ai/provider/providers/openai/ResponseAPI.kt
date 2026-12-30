@@ -65,6 +65,7 @@ import me.rerere.common.android.Logging
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -75,6 +76,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 
@@ -194,23 +196,32 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): TextGenerationResult = withContext(Dispatchers.IO) {
+        val codex = providerSetting.codexIdsOrNull(params)
         val requestBody = buildRequestBody(
             providerSetting = providerSetting,
             messages = messages,
             params = params,
             stream = false,
+            codex = codex,
         )
+        val mergedHeaders = providerSetting.mergedRequestHeaders(params, codex != null)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.responsesPath}")
-            .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
+            .headers(mergedHeaders)
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
             )
             .addHeader("Content-Type", "application/json")
-            .configureReferHeaders(providerSetting.baseUrl)
-            .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
+            .apply {
+                if (codex != null) {
+                    applyCodexCliHeaders(codex, mergedHeaders)
+                } else {
+                    configureReferHeaders(providerSetting.baseUrl)
+                    configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
+                }
+            }
             .build()
 
         if (Logging.isDebugLoggingEnabled()) {
@@ -235,22 +246,31 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): Flow<StreamChunk> = callbackFlow {
+        val codex = providerSetting.codexIdsOrNull(params)
         val requestBody = buildRequestBody(
             providerSetting = providerSetting,
             messages = messages,
             params = params,
             stream = true,
+            codex = codex,
         )
+        val mergedHeaders = providerSetting.mergedRequestHeaders(params, codex != null)
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.responsesPath}")
-            .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
+            .headers(mergedHeaders)
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
             )
-            .configureReferHeaders(providerSetting.baseUrl)
-            .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
+            .apply {
+                if (codex != null) {
+                    applyCodexCliHeaders(codex, mergedHeaders)
+                } else {
+                    configureReferHeaders(providerSetting.baseUrl)
+                    configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
+                }
+            }
             .build()
 
         if (Logging.isDebugLoggingEnabled()) {
@@ -407,10 +427,12 @@ class ResponseAPI(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams,
-        stream: Boolean
+        stream: Boolean,
+        codex: CodexIds? = null,
     ): JsonObject {
         val host = providerSetting.baseUrl.toHttpUrl().host
         val capabilities = resolveResponseProviderCapabilities(host)
+        val systemMessage = messages.firstOrNull { it.role == MessageRole.SYSTEM }
         return buildJsonObject {
             put("model", params.model.modelId)
             put("stream", stream)
@@ -423,11 +445,19 @@ class ResponseAPI(
             if (params.maxTokens != null) put("max_output_tokens", params.maxTokens)
 
             // system instructions
-            if (messages.any { it.role == MessageRole.SYSTEM }) {
-                val parts = messages.first { it.role == MessageRole.SYSTEM }.parts
+            if (systemMessage != null) {
+                val parts = systemMessage.parts
                 put(
                     "instructions",
                     parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
+            } else if (codex != null) {
+                // Codex CLI always sends instructions. Fall back to its own prompt so the backend
+                // sees the same request shape as a real CLI turn.
+                put("instructions", CodexCli.DEFAULT_INSTRUCTIONS)
+            }
+
+            if (codex != null && params.sessionId != null) {
+                put("prompt_cache_key", params.sessionId)
             }
 
             // messages
@@ -494,7 +524,49 @@ class ResponseAPI(
                     }
                 }
             }
+
+            if (codex != null) {
+                // Everything the Codex CLI adds on top of a plain Responses request.
+                if (!useFunctionTools && params.model.tools.isEmpty()) {
+                    putJsonArray("tools") {}
+                }
+                put("parallel_tool_calls", true)
+                put("tool_choice", "auto")
+                put("client_metadata", buildJsonObject {
+                    put("session_id", codex.threadId)
+                    put("thread_id", codex.threadId)
+                    put("turn_id", codex.turnId)
+                    put("x-codex-installation-id", CodexCli.INSTALL_ID)
+                    put("x-codex-turn-metadata", codex.turnMetadata)
+                    put("x-codex-window-id", codex.windowId)
+                })
+            }
         }.mergeCustomBody(params.customBody)
+    }
+
+    /**
+     * Codex CLI request shaping is opt-in per provider/request through a `X-Codex-Mode: 1` custom
+     * header. When enabled the request is given the same thread/turn ids a CLI turn would carry.
+     */
+    private fun ProviderSetting.OpenAI.codexIdsOrNull(params: TextGenerationParams): CodexIds? {
+        val requested = customHeaders.isCodexModeRequested() || params.customHeaders.isCodexModeRequested()
+        if (!requested) return null
+        return CodexIds(
+            threadId = params.sessionId ?: UUID.randomUUID().toString(),
+            turnId = UUID.randomUUID().toString(),
+        )
+    }
+
+    /** Custom headers for the outgoing request; the `X-Codex-Mode` marker never leaves the app. */
+    private fun ProviderSetting.OpenAI.mergedRequestHeaders(
+        params: TextGenerationParams,
+        codex: Boolean,
+    ): Headers {
+        if (!codex) return mergeCustomHeaders(params.customHeaders)
+        return mergeCustomHeaders(
+            customHeaders.withoutCodexModeMarker(),
+            params.customHeaders.withoutCodexModeMarker(),
+        )
     }
 
     fun buildMessages(

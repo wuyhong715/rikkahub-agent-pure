@@ -2347,6 +2347,9 @@ HARDLINE protections still apply: rm -rf /, mkfs, shutdown / reboot, dd to block
   <string name="codex_response_failed">The Codex response failed.</string>
   <string name="codex_monthly_limit">Monthly limit</string>
   <string name="codex_oauth_ports_unavailable">Codex sign-in cannot start because the local callback ports are in use. Close the app using them and try again.</string>
+  <string name="codex_add_hint">After adding, open this provider and tap “Sign in with OpenAI OAuth” to connect a ChatGPT account. Requests are shaped exactly like the official Codex CLI.</string>
+  <string name="setting_provider_codex_cli_mode">Codex CLI mode</string>
+  <string name="setting_provider_codex_cli_mode_desc">Send Responses API requests shaped like the official Codex CLI: Codex User-Agent/version headers, session and turn ids, client_metadata and the Codex instructions fallback.</string>
   <string name="gemini_provider_description">Signs in with a Google account and generates through Google Cloud Code Assist, the same backend Antigravity uses. No API key needed.</string>
   <string name="gemini_provider_short_description">Google account sign-in - read the ban warning first</string>
   <string name="gemini_ban_warning_title">This may get your Google account banned</string>

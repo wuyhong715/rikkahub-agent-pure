@@ -1789,6 +1789,9 @@
   <string name="codex_response_failed">Ошибка ответа Codex.</string>
   <string name="codex_monthly_limit">Месячный лимит</string>
   <string name="codex_oauth_ports_unavailable">Не удалось запустить вход в Codex: локальные порты обратного вызова заняты. Закройте использующее их приложение и повторите попытку.</string>
+  <string name="codex_add_hint">После добавления откройте этот провайдер и нажмите «Войти через OpenAI OAuth», чтобы подключить аккаунт ChatGPT. Запросы формируются точно так же, как у официального Codex CLI.</string>
+  <string name="setting_provider_codex_cli_mode">Режим Codex CLI</string>
+  <string name="setting_provider_codex_cli_mode_desc">Отправлять запросы Responses API в форме официального Codex CLI: заголовки User-Agent/версии Codex, идентификаторы сессии и хода, client_metadata и инструкции Codex по умолчанию.</string>
   <string name="assistant_page_context_message_truncation_warning">Ограничение контекста может привести к частому усечению контекста и предотвратить кэширование промптов</string>
   <string name="chat_message_tool_recent_chats">Посмотреть недавние чаты</string>
   <string name="chat_message_tool_conversation_search">История поиска: %1$s</string>

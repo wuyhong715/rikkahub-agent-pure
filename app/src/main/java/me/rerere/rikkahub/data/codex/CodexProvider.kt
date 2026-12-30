@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.codex
 
-import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -28,6 +27,7 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.providers.openai.CodexCli
 import me.rerere.ai.provider.providers.openai.ResponseAPI
 import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.StreamChunk
@@ -50,7 +50,7 @@ class CodexProvider(
         withContext(Dispatchers.IO) {
             val account = repository.acquireAccount()
             val request = Request.Builder()
-                .url("$CODEX_API_BASE/models?client_version=$CLIENT_VERSION")
+                .url("$CODEX_API_BASE/models?client_version=${CodexCli.VERSION}")
                 .codexHeaders(account)
                 .get()
                 .build()
@@ -128,12 +128,17 @@ class CodexProvider(
         error("Image generation is not supported by the Codex provider")
     }
 
+    // Metadata/usage calls go out with the exact header set of the Codex CLI: nothing about the
+    // Android host (OS build, ABI, app id) is allowed to leak into the request.
     private fun Request.Builder.codexHeaders(account: CodexAccount): Request.Builder {
         return header("Authorization", "Bearer ${account.accessToken}")
             .header("ChatGPT-Account-Id", account.chatgptAccountId)
             .header("OpenAI-Beta", "responses=experimental")
-            .header("originator", "codex_cli_rs")
-            .header("User-Agent", CODEX_USER_AGENT)
+            .header("originator", CodexCli.ORIGINATOR)
+            .header("version", CodexCli.VERSION)
+            .header("User-Agent", CodexCli.USER_AGENT)
+            .header("Accept-Encoding", "identity")
+            .header("Accept", "application/json")
     }
 
     // apiKey = the account's own OAuth token, so ResponseAPI's normal "Authorization: Bearer
@@ -149,14 +154,13 @@ class CodexProvider(
             useResponseApi = true,
         )
 
-    // The Codex backend needs a system/instructions item to behave; fall back to a generic one
-    // when the caller didn't supply a system message, same as the request body used to do by
-    // hand via the `instructions` field.
+    // The Codex backend expects an `instructions` item; fall back to the CLI's own prompt when the
+    // caller didn't supply a system message, so the model sees the same framing as a CLI turn.
     private fun withDefaultInstructions(messages: List<UIMessage>): List<UIMessage> =
         if (messages.any { it.role == MessageRole.SYSTEM }) {
             messages
         } else {
-            listOf(UIMessage.system(DEFAULT_INSTRUCTIONS)) + messages
+            listOf(UIMessage.system(CodexCli.DEFAULT_INSTRUCTIONS)) + messages
         }
 
     private fun withCodexParams(
@@ -171,8 +175,11 @@ class CodexProvider(
             customHeaders = params.customHeaders + buildList {
                 add(CustomHeader("ChatGPT-Account-Id", account.chatgptAccountId))
                 add(CustomHeader("OpenAI-Beta", "responses=experimental"))
-                add(CustomHeader("originator", "codex_cli_rs"))
-                add(CustomHeader("User-Agent", CODEX_USER_AGENT))
+                // Switches ResponseAPI into Codex CLI request shaping: the marker itself is
+                // stripped before the request leaves the app, and the CLI header set
+                // (originator / version / User-Agent / session-id / thread-id / x-codex-*) plus
+                // the `client_metadata` body block are added in its place.
+                add(CustomHeader(CodexCli.MODE_HEADER, "1"))
                 if (stream) add(CustomHeader("Accept", "text/event-stream"))
             },
             customBody = params.customBody + listOfNotNull(
@@ -226,18 +233,8 @@ class CodexProvider(
     }
 
     private companion object {
-        const val CODEX_API_BASE = "${CodexAccountRepository.CODEX_BASE_URL}/codex"
-        const val CLIENT_VERSION = "0.144.5"
-
-        // The Codex backend routes newer models (e.g. gpt-5.6-luna, which is gated on
-        // minimal_client_version 0.144.0) by the codex version advertised in the User-Agent, not
-        // just the `client_version` query param on /models. Without a codex-shaped UA the backend
-        // resolves the public slug to an unavailable internal engine and returns 404 "Model not
-        // found". Mirror the codex CLI's UA format: "<originator>/<version> (<os>; <arch>)".
-        val CODEX_USER_AGENT =
-            "codex_cli_rs/$CLIENT_VERSION (Android ${Build.VERSION.RELEASE}; " +
-                "${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"})"
-        const val DEFAULT_INSTRUCTIONS = "You are a helpful assistant."
+        // chatgpt.com/backend-api/codex - the endpoint the Codex CLI itself talks to.
+        val CODEX_API_BASE = CodexCli.API_BASE
     }
 }
 

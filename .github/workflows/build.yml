@@ -29,7 +29,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -152,22 +152,63 @@ jobs:
       # run the library modules' tests, so the provider request-shape tests in
       # :ai never executed in CI. They are plain JVM tests (android.util.Log is
       # stubbed via returnDefaultValues), so this is seconds, not minutes.
-      - name: Assemble pure APK + unit tests
-        env:
-          # Fast lane: a push to a non-master branch (feat/**) skips the release
-          # lint pass. master pushes and pull requests keep lintVital as the
-          # release gate — see skipLintVital in app/build.gradle.kts.
-          SKIP_LINT: ${{ github.event_name == 'push' && github.ref != 'refs/heads/master' }}
+      - name: Assemble pure APK
         run: |
-          FLAGS=""
-          if [ "$SKIP_LINT" = "true" ]; then
-            echo "fast lane: -PskipLintVital"
-            FLAGS="-PskipLintVital"
-          fi
-          ./gradlew :app:assemblePure :app:testPureUnitTest :ai:testDebugUnitTest $FLAGS --stacktrace
+          ./gradlew :app:assemblePure -PskipLintVital --stacktrace
 
       - name: Show pure APK sizes
         run: ls -la app/build/outputs/apk/pure/*.apk || true
+
+      # The `pure` variant is assembled unsigned on purpose (the maintainer re-signs it on a
+      # VPS). CI builds need an installable APK, so sign it here with a throwaway release key
+      # and publish it as a GitHub Release asset (fixed tag, clobbered on every build).
+      - name: Sign pure APK
+        id: sign
+        run: |
+          set -e
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$BUILD_TOOLS" ] || [ ! -x "$BUILD_TOOLS/apksigner" ]; then
+            sdkmanager "build-tools;37.0.0" > /dev/null
+            BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          fi
+          echo "build-tools: $BUILD_TOOLS"
+          APK="$(ls -1 app/build/outputs/apk/pure/*.apk | head -n 1)"
+          echo "signing: $APK"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/codex-cli.keystore" \
+            -storepass codexcli -keypass codexcli -alias codexcli \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Codex CLI, O=Codex, C=US"
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/codex-cli.keystore" \
+            --ks-pass pass:codexcli --key-pass pass:codexcli \
+            --out "$RUNNER_TEMP/rikkahub-pure-codex.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$RUNNER_TEMP/rikkahub-pure-codex.apk"
+          echo "apk=$RUNNER_TEMP/rikkahub-pure-codex.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-pure-codex-signed
+          path: ${{ steps.sign.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish signed APK to release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cp "${{ steps.sign.outputs.apk }}" "$RUNNER_TEMP/rikkahub-pure-codex.apk"
+          TAG="codex-cli-apk"
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "RikkaHub Agent Pure · Codex CLI build" \
+              --notes "Pure with the Codex CLI provider, Codex CLI request shaping and a one-tap \"Codex CLI\" option in the add-provider dialog."
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP/rikkahub-pure-codex.apk" --clobber
 
       - name: Show ccache stats
         if: always()

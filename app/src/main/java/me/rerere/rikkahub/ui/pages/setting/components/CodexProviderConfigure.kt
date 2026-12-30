@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +36,7 @@ import com.dokar.sonner.ToastType
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.codex.CodexAccount
@@ -385,3 +387,25 @@ private fun CodexUsageRow(
 private val RESET_FORMAT: DateTimeFormatter = DateTimeFormatter
     .ofPattern("yyyy-MM-dd HH:mm")
     .withZone(ZoneId.systemDefault())
+
+/**
+ * Compact card shown inside the generic provider editor (the add-provider dialog and the
+ * "convert to Codex" flow). Sign-in itself lives on the provider's own settings page.
+ */
+@Composable
+fun ProviderConfigureCodex(
+    provider: ProviderSetting.Codex,
+    onEdit: (ProviderSetting.Codex) -> Unit,
+) {
+    OutlinedTextField(
+        value = provider.name,
+        onValueChange = { onEdit(provider.copy(name = it)) },
+        label = { Text(stringResource(R.string.setting_provider_page_name)) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        text = stringResource(R.string.codex_add_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}

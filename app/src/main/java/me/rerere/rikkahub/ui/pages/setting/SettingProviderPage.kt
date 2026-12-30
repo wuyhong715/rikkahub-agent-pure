@@ -495,16 +495,34 @@ private fun handleImageQRCode(
 
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
+    var showTypePicker by remember { mutableStateOf(false) }
     val dialogState = useEditState<ProviderSetting> {
         onAdd(it.copyProvider(name = it.name.trim()))
     }
 
     IconButton(
         onClick = {
-            dialogState.open(ProviderSetting.OpenAI())
+            showTypePicker = true
         }
     ) {
         Icon(HugeIcons.Add01, stringResource(R.string.accessibility_add_provider))
+    }
+
+    if (showTypePicker) {
+        AddProviderPickerDialog(
+            onDismiss = { showTypePicker = false },
+            onPick = { choice ->
+                showTypePicker = false
+                val provider = choice.create()
+                if (provider is ProviderSetting.Codex) {
+                    // Codex CLI authenticates with a ChatGPT OAuth sign-in on its own settings
+                    // page, so there is nothing to fill in here - drop it straight into the list.
+                    onAdd(provider.copyProvider(name = provider.name.trim()))
+                } else {
+                    dialogState.open(provider)
+                }
+            },
+        )
     }
 
     if (dialogState.isEditing) {
@@ -542,6 +560,98 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             },
         )
     }
+}
+
+/** Provider flavours offered by the "+" button. */
+private data class AddProviderChoice(
+    val label: String,
+    val hint: String,
+    val icon: String,
+    val create: () -> ProviderSetting,
+)
+
+private val ADD_PROVIDER_CHOICES = listOf(
+    AddProviderChoice(
+        label = "OpenAI",
+        hint = "API key · OpenAI compatible endpoint",
+        icon = "OpenAI",
+    ) { ProviderSetting.OpenAI() },
+    AddProviderChoice(
+        label = "Claude",
+        hint = "Anthropic API key",
+        icon = "Claude",
+    ) { ProviderSetting.Claude() },
+    AddProviderChoice(
+        label = "Google",
+        hint = "Gemini API key",
+        icon = "Google",
+    ) { ProviderSetting.Google() },
+    AddProviderChoice(
+        label = "Codex CLI",
+        hint = "ChatGPT account sign-in · Codex OAuth",
+        icon = "Codex",
+    ) { ProviderSetting.Codex(name = "Codex CLI") },
+)
+
+@Composable
+private fun AddProviderPickerDialog(
+    onDismiss: () -> Unit,
+    onPick: (AddProviderChoice) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(R.string.setting_provider_page_add_provider))
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ADD_PROVIDER_CHOICES.forEach { choice ->
+                    Card(
+                        onClick = { onPick(choice) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AutoAIIcon(
+                                name = choice.icon,
+                                modifier = Modifier.size(28.dp),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = choice.label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = choice.hint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -134,7 +134,7 @@ fun ProviderConfigure(
                 ProviderConfigureLlamaCpp(provider, onEdit)
             }
 
-            is ProviderSetting.Codex -> Unit
+            is ProviderSetting.Codex -> ProviderConfigureCodex(provider, onEdit)
             is ProviderSetting.Grok -> Unit
             is ProviderSetting.GeminiOAuth -> Unit
         }
@@ -171,6 +171,7 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
         ProviderSetting.Google::class -> ProviderSetting.Google().baseUrl
         ProviderSetting.Claude::class -> ProviderSetting.Claude().baseUrl
         ProviderSetting.AICore::class -> ""
+        ProviderSetting.Codex::class -> "" // OAuth, no base URL
         else -> error("Unsupported provider type: $type")
     }
     val convertedBaseUrl = sourceBaseUrl.convertToTargetBaseUrl(targetDefaultBaseUrl)
@@ -201,6 +202,18 @@ fun ProviderSetting.convertTo(type: KClass<out ProviderSetting>): ProviderSettin
             name = this.name,
             models = this.models,
             balanceOption = this.balanceOption,
+            builtIn = this.builtIn,
+            description = this.description,
+            shortDescription = this.shortDescription,
+        )
+
+        ProviderSetting.Codex::class -> ProviderSetting.Codex(
+            id = this.id,
+            enabled = this.enabled,
+            name = this.name,
+            models = this.models,
+            balanceOption = this.balanceOption,
+            customHeaders = this.customHeaders,
             builtIn = this.builtIn,
             description = this.description,
             shortDescription = this.shortDescription,
