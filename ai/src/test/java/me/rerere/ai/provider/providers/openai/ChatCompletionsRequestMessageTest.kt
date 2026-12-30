@@ -148,6 +148,29 @@ class ChatCompletionsRequestMessageTest {
     }
 
     @Test
+    fun `tool rounds reuse the latest reasoning only within the same assistant message`() {
+        val assistant = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "Check both sources"),
+                createExecutedTool("call_1", "search", "{}", "First result"),
+                UIMessagePart.Text("Checking the second source"),
+                createExecutedTool("call_2", "lookup", "{}", "Second result")
+            )
+        )
+
+        val messages = listOf(assistant, UIMessage.user("Continue"), UIMessage.assistant("Done"))
+        val result = invokeBuildMessages(messages)
+
+        assertEquals(6, result.size)
+        val secondCall = result[2].jsonObject
+        val toolCall = secondCall["tool_calls"]!!.jsonArray.single().jsonObject
+        assertEquals("call_2", toolCall["id"]?.jsonPrimitive?.content)
+        assertEquals("Check both sources", secondCall["reasoning_content"]?.jsonPrimitive?.content)
+        assertFalse(result.last().jsonObject.containsKey("reasoning_content"))
+    }
+
+    @Test
     fun `parallel tool calls should be grouped together`() {
         // Scenario: Multiple tools called in parallel
         val assistantMessage = UIMessage(

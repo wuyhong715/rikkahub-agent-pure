@@ -668,7 +668,7 @@ class ChatCompletionsAPI(
                         add(assistantMessage)
                     }
                     contentBuffer.clear()
-                    reasoningPart = null // 清空，下一个 group 可能有新的 reasoning
+                    // 同一条消息的后续工具轮次可能没有新的 reasoning，沿用最近一次的值。
 
                     // 紧跟 tool 结果消息: 同一批工具调用的结果必须全部连续输出, 中间不能
                     // 插入任何其他消息, 否则部分 provider 会报 "no tool output found for
@@ -721,8 +721,8 @@ class ChatCompletionsAPI(
             }
         }
 
-        // 输出剩余内容
-        if (contentBuffer.isNotEmpty() || reasoningPart != null) {
+        // 以工具结果结尾时，避免把保留的 reasoning 单独再输出一次。
+        if (groups.lastOrNull() is PartGroup.Content) {
             buildAssistantMessageJson(
                 contentParts = contentBuffer,
                 tools = emptyList(),
